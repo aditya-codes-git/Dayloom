@@ -1,0 +1,45 @@
+name: Stage signed Windows beta
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Beta version, such as 0.1.0-beta.1
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  candidate:
+    runs-on: windows-latest
+    environment: windows-beta
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: rustup target add x86_64-pc-windows-msvc
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm build
+      - run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build signed candidate and update manifest
+        env:
+          DAYLOOM_BETA_VERSION: ${{ inputs.version }}
+          DAYLOOM_UPDATER_PUBLIC_KEY: ${{ vars.DAYLOOM_UPDATER_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          DAYLOOM_WINDOWS_CERT_PFX: ${{ secrets.DAYLOOM_WINDOWS_CERT_PFX }}
+          DAYLOOM_WINDOWS_CERT_PASSWORD: ${{ secrets.DAYLOOM_WINDOWS_CERT_PASSWORD }}
+        run: ./scripts/stage-windows-beta.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dayloom-signed-Windows-beta
+          path: beta-staging/
+          if-no-files-found: error

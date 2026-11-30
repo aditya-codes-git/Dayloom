@@ -1,9 +1,14 @@
+import type { FocusSession, FocusTimer, Habit } from "./tracking.ts";
+import type { RepeatRule } from "./recurrence.ts";
+
 export type Priority = "none" | "low" | "medium" | "high";
 export interface Task {
   id: string; title: string; notes: string; projectId: string | null; tags: string[];
   priority: Priority; due: string; planned: string; completedAt: string | null; archived: boolean;
   checklist: { id: string; title: string; done: boolean }[];
   resources: { id: string; url: string; notes: string }[];
+  repeat?: RepeatRule | null;
+  previousOccurrenceId?: string | null;
 }
 export interface Block {
   id: string; taskId: string | null; title: string; start: string; end: string; zone: string;
@@ -12,7 +17,10 @@ export interface Workspace {
   tasks: Task[];
   projects: { id: string; name: string }[];
   blocks: Block[];
-  habits: { id: string; name: string; days: string[] }[];
+  habits: Habit[];
+  focusTimer?: FocusTimer | null;
+  focusSessions?: FocusSession[];
+  reflections?: Record<string, string>;
 }
 export const newWorkspace = (): Workspace => ({ tasks: [], projects: [], blocks: [], habits: [] });
 export const identifier = () => crypto.randomUUID();

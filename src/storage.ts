@@ -12,7 +12,7 @@ export const save = async (workspace: Workspace): Promise<void> => {
 };
 export async function exportBackup() {
   if (desktop) return invoke<boolean>("export_backup");
-  const blob = new Blob([JSON.stringify({ format: "dayloom", version: 1, workspace: await load() })], { type: "application/json" });
+  const blob = new Blob([JSON.stringify({ format: "dayloom", version: 3, workspace: await load() })], { type: "application/json" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob); link.download = "dayloom-backup.json"; link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);

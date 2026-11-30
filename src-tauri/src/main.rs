@@ -1,9 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod updates;
+mod groq;
+
 use chrono::{DateTime, NaiveDate};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, fs, io::Write, path::Path};
+use std::{collections::{BTreeMap, HashSet}, fs, io::Write, path::Path};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use url::Url;
@@ -15,6 +18,12 @@ struct Workspace {
     projects: Vec<Project>,
     blocks: Vec<Block>,
     habits: Vec<Habit>,
+    #[serde(default)]
+    focus_timer: Option<FocusTimer>,
+    #[serde(default)]
+    focus_sessions: Vec<FocusSession>,
+    #[serde(default)]
+    reflections: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -32,6 +41,20 @@ struct Task {
     archived: bool,
     checklist: Vec<Check>,
     resources: Vec<Resource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    repeat: Option<RepeatRule>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_occurrence_id: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum RepeatRule {
+    Daily,
+    Weekdays,
+    Weekly,
+    #[serde(rename = "after-3-days")]
+    AfterThreeDays,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -53,7 +76,35 @@ struct Block {
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Habit { id: String, name: String, days: Vec<String> }
+struct Habit {
+    id: String,
+    name: String,
+    days: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    target: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unit: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    amounts: BTreeMap<String, f64>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FocusTimer {
+    task_id: String,
+    title: String,
+    day: String,
+    elapsed_seconds: u32,
+    running_since: Option<i64>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FocusSession {
+    id: String,
+    task_id: String,
+    title: String,
+    day: String,
+    seconds: u32,
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Check { id: String, title: String, done: bool }
@@ -65,6 +116,8 @@ struct Resource { id: String, url: String, notes: String }
 struct Backup { format: String, version: u32, workspace: Workspace }
 
 const MAX_WORKSPACE: usize = 32 * 1024 * 1024;
+const MAX_FOCUS_SECONDS: u32 = 86_400;
+const MAX_HABIT_AMOUNT: f64 = 1_000_000.0;
 
 fn message(error: impl std::fmt::Display) -> String { error.to_string() }
 
@@ -103,6 +156,7 @@ impl Workspace {
     fn validate(&self) -> Result<(), String> {
         let projects = unique_ids(self.projects.iter().map(|item| item.id.as_str()))?;
         let tasks = unique_ids(self.tasks.iter().map(|item| item.id.as_str()))?;
+        unique_ids(self.tasks.iter().filter_map(|item| item.previous_occurrence_id.as_deref()))?;
         unique_ids(self.habits.iter().map(|item| item.id.as_str()))?;
         unique_ids(self.blocks.iter().map(|item| item.id.as_str()))?;
         for item in &self.projects {
@@ -110,6 +164,7 @@ impl Workspace {
         }
         for item in &self.tasks {
             if item.title.trim().is_empty()
+                || item.previous_occurrence_id.as_deref() == Some(item.id.as_str())
                 || item.project_id.as_deref().is_some_and(|id| !projects.contains(id))
                 || [&item.due, &item.planned].iter().any(|date| !date.is_empty() && !proper_date(date))
                 || item.completed_at.as_deref().is_some_and(|date| DateTime::parse_from_rfc3339(date).is_err()) {
@@ -136,6 +191,28 @@ impl Workspace {
             if item.name.trim().is_empty() || item.days.iter().any(|date| !proper_date(date) || !days.insert(date)) {
                 return Err("A habit has an invalid name or check-in date.".into());
             }
+            if item.target.is_some_and(|target| !(0.0 < target && target <= MAX_HABIT_AMOUNT))
+                || (item.target.is_none() && (item.unit.is_some() || !item.amounts.is_empty()))
+                || item.unit.as_deref().is_some_and(|unit| unit.trim().is_empty() || unit.chars().count() > 32)
+                || item.amounts.iter().any(|(day, value)| !proper_date(day) || !(0.0..=MAX_HABIT_AMOUNT).contains(value))
+            {
+                return Err("A numeric habit contains an invalid goal or entry.".into());
+            }
+        }
+        unique_ids(self.focus_sessions.iter().map(|item| item.id.as_str()))?;
+        if self.focus_sessions.iter().any(|item| item.task_id.is_empty() || item.title.trim().is_empty()
+            || !proper_date(&item.day) || item.seconds == 0 || item.seconds > MAX_FOCUS_SECONDS)
+        {
+            return Err("A focus session contains an invalid task, date, or duration.".into());
+        }
+        if self.focus_timer.as_ref().is_some_and(|timer| !tasks.contains(timer.task_id.as_str())
+            || timer.title.trim().is_empty() || !proper_date(&timer.day) || timer.elapsed_seconds > MAX_FOCUS_SECONDS
+            || timer.running_since.is_some_and(|timestamp| timestamp <= 0 || timestamp > 8_640_000_000_000_000))
+        {
+            return Err("The focus timer is invalid.".into());
+        }
+        if self.reflections.iter().any(|(day, note)| !proper_date(day) || note.chars().count() > 4000) {
+            return Err("A reflection is too long or has an invalid date.".into());
         }
         Ok(())
     }
@@ -147,8 +224,17 @@ fn open_database(path: &Path) -> Result<Connection, String> {
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(message)?;
     let version: u32 = tx.query_row("PRAGMA user_version", [], |row| row.get(0)).map_err(message)?;
     match version {
-        0 => tx.execute_batch(include_str!("migrations/001_workspace.sql")).map_err(message)?,
-        1 => (),
+        0 => {
+            tx.execute_batch(include_str!("migrations/001_workspace.sql")).map_err(message)?;
+            tx.execute_batch(include_str!("migrations/002_tracking.sql")).map_err(message)?;
+            tx.execute_batch(include_str!("migrations/003_recurrence.sql")).map_err(message)?;
+        }
+        1 => {
+            tx.execute_batch(include_str!("migrations/002_tracking.sql")).map_err(message)?;
+            tx.execute_batch(include_str!("migrations/003_recurrence.sql")).map_err(message)?;
+        }
+        2 => tx.execute_batch(include_str!("migrations/003_recurrence.sql")).map_err(message)?,
+        3 => (),
         _ => return Err("This workspace was created by a newer version of Dayloom.".into()),
     }
     tx.commit().map_err(message)?;
@@ -182,13 +268,13 @@ fn write_workspace(connection: &Connection, workspace: &Workspace) -> Result<(),
 }
 
 fn backup_bytes(workspace: Workspace) -> Result<Vec<u8>, String> {
-    serde_json::to_vec(&Backup { format: "dayloom".into(), version: 1, workspace }).map_err(message)
+    serde_json::to_vec(&Backup { format: "dayloom".into(), version: 3, workspace }).map_err(message)
 }
 
 fn decode_backup(bytes: &[u8]) -> Result<Workspace, String> {
     if bytes.len() > MAX_WORKSPACE + 1024 { return Err("This backup is too large.".into()); }
     let backup: Backup = serde_json::from_slice(bytes).map_err(|_| "This file is not a valid Dayloom backup.".to_string())?;
-    if backup.format != "dayloom" || backup.version != 1 { return Err("This backup format is unsupported.".into()); }
+    if backup.format != "dayloom" || !matches!(backup.version, 1..=3) { return Err("This backup format is unsupported.".into()); }
     backup.workspace.validate()?;
     Ok(backup.workspace)
 }
@@ -253,7 +339,12 @@ fn main() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![load_workspace, save_workspace, open_video, export_backup, restore_backup])
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(updates::PendingUpdate::default())
+        .manage(groq::Requests::default())
+        .invoke_handler(tauri::generate_handler![load_workspace, save_workspace, open_video, export_backup, restore_backup,
+            updates::download_update, updates::install_update, groq::groq_configured, groq::save_groq_key,
+            groq::clear_groq_key, groq::test_groq_key, groq::groq_breakdown, groq::groq_day_plan])
         .run(tauri::generate_context!())
         .expect("Unable to start Dayloom");
 }
@@ -279,7 +370,10 @@ mod tests {
 
     #[test]
     fn backup_rejects_unsupported_versions_and_bad_links() {
-        assert!(decode_backup(br#"{"format":"dayloom","version":2,"workspace":{"tasks":[],"projects":[],"blocks":[],"habits":[]}}"#).is_err());
+        let old = decode_backup(br#"{"format":"dayloom","version":1,"workspace":{"tasks":[],"projects":[],"blocks":[],"habits":[{"id":"h1","name":"Read","days":["2026-11-30"]}]}}"#).unwrap();
+        assert_eq!(old.habits[0].days, ["2026-11-30"]);
+        assert!(old.focus_sessions.is_empty());
+        assert!(decode_backup(br#"{"format":"dayloom","version":4,"workspace":{"tasks":[],"projects":[],"blocks":[],"habits":[]}}"#).is_err());
         assert!(youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ"));
         assert!(!youtube_url("https://www.youtube.com.invalid/watch?v=dQw4w9WgXcQ"));
     }
