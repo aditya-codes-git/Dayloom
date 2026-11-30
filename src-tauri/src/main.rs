@@ -76,6 +76,8 @@ struct Block {
     zone: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     reminder_minutes: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_key: Option<String>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -173,6 +175,7 @@ impl Workspace {
         unique_ids(self.tasks.iter().filter_map(|item| item.previous_occurrence_id.as_deref()))?;
         unique_ids(self.habits.iter().map(|item| item.id.as_str()))?;
         unique_ids(self.blocks.iter().map(|item| item.id.as_str()))?;
+        let mut source_keys = HashSet::new();
         for item in &self.projects {
             if item.name.trim().is_empty() { return Err("A project is missing its name.".into()); }
         }
@@ -205,6 +208,7 @@ impl Workspace {
             let end = DateTime::parse_from_rfc3339(&item.end).map_err(message)?;
             if end <= start || item.zone.trim().is_empty()
                 || item.reminder_minutes.is_some_and(|minutes| !matches!(minutes, 0 | 5 | 15 | 30))
+                || item.source_key.as_ref().is_some_and(|key| key.trim().is_empty() || key.chars().count() > 512 || !source_keys.insert(key))
                 || item.task_id.as_deref().is_some_and(|id| !tasks.contains(id))
                 || (item.task_id.is_none() && item.title.trim().is_empty()) {
                 return Err("A calendar block contains an invalid time or task.".into());

@@ -17,6 +17,7 @@ export interface Task {
 export interface Block {
   id: string; taskId: string | null; title: string; start: string; end: string; zone: string;
   reminderMinutes?: number | null;
+  sourceKey?: string | null;
 }
 export interface Workspace {
   tasks: Task[];

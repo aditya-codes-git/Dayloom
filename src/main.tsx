@@ -11,6 +11,7 @@ import { Breakdown, DayPlan, GroqSettings, slotTime } from "./Groq";
 import { toggleTaskCompletion, type RepeatRule } from "../packages/domain/recurrence.ts";
 import { Library } from "./Library";
 import { Reminders } from "./Reminders";
+import { CalendarImport } from "./CalendarImport";
 import "./styles.css";
 
 type View = "Today" | "Inbox" | "Calendar" | "Habits" | "Review" | "Learning" | "Settings" | "Project";
@@ -275,7 +276,7 @@ function App() {
             {!storage.desktop && <p className="empty">Browser preview. Restore is available in the Windows app.</p>}
             {storage.desktop && <><h2>Updates</h2><button disabled={updates.checking || !!updates.version} onClick={() => void updates.check(true)}>Check for updates</button>
               {updates.message && <p role="status">{updates.message}</p>}</>}
-          </section><GroqSettings/></>}
+          </section><CalendarImport workspace={data} pending={pending} save={commit}/><GroqSettings/></>}
       </div>
       {(error || notice) && <div className={"toast" + (error ? " error" : "")} role={error ? "alert" : "status"}><span>{error || notice}</span>
         {!error && undo && <button className="quiet" disabled={pending} onClick={() => void commit(undo, "Change undone.", false)}>Undo</button>}
@@ -333,7 +334,8 @@ function App() {
         const title = String(values.get("title") ?? "").trim();
         if (!blockForm.taskId && !title) return;
         const reminderChoice = String(values.get("reminder") ?? "");
-        const item = { id: blockForm.id ?? identifier(), taskId: blockForm.taskId, title, start: start.toISOString(), end: end.toISOString(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        const existing = data.blocks.find((block) => block.id === blockForm.id);
+        const item = { ...existing, id: blockForm.id ?? identifier(), taskId: blockForm.taskId, title, start: start.toISOString(), end: end.toISOString(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
           reminderMinutes: reminderChoice === "" ? null : Number(reminderChoice) };
         const blocks = blockForm.id ? data.blocks.map((block) => block.id === item.id ? item : block) : [...data.blocks, item];
         if (await commit({ ...data, blocks }, "Schedule updated.")) setBlockForm(null);

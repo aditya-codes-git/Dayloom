@@ -196,6 +196,9 @@ form section { min-width:0; border-top:1px solid var(--line); padding-top:10px; 
 .ai-proposal { display:grid; gap:10px; }
 .plan-options { display:grid; gap:5px; max-height:28vh; overflow:auto; }
 .plan-result { margin:0; padding-left:18px; }
+.calendar-import { max-width:540px; }
+.import-preview { display:grid; gap:7px; margin-top:9px; }
+.import-preview ul { margin:0; padding-left:20px; }
 .loading { display:grid; place-content:center; min-height:100vh; gap:16px; text-align:center; }
 @keyframes page-enter { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
 @keyframes inspector-enter { from { opacity:0; transform:translateX(18px); } to { opacity:1; transform:none; } }
