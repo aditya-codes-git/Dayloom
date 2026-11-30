@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowDownToLine, ArrowUpFromLine, CalendarDays, ChartNoAxesColumn, Check, ChevronLeft, ChevronRight, Circle, Film, Folder, Inbox, Layers2, LayoutGrid, Plus, Search, Settings, Sparkles, Sun, Timer, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, CalendarDays, ChartNoAxesColumn, Check, ChevronLeft, ChevronRight, Circle, Film, Folder, Inbox, LayoutGrid, Plus, Search, Settings, Sparkles, Sun, Timer, X } from "lucide-react";
 import { dateFromKey, dateKey, forToday, identifier, moveBlock, newTask, onDay, shiftDays, weekStart, youtubeLink, type Block, type Task, type Workspace } from "../packages/domain/planner.ts";
 import * as storage from "./storage";
 import { habitComplete, MAX_HABIT_AMOUNT } from "../packages/domain/tracking.ts";
@@ -111,7 +111,7 @@ function App() {
     finally { busy.current = false; setPending(false); }
   }
 
-  if (!workspace) return <main className="loading"><h1>Dayloom</h1>{error ? <><p role="alert">{error}</p><button onClick={refresh}>Try again</button></> : <p>Opening your workspace…</p>}</main>;
+  if (!workspace) return <main className="loading"><h1 className="loading-brand"><img className="brand-mark" src="/dayloom-mark.svg" alt=""/> Dayloom</h1>{error ? <><p role="alert">{error}</p><button onClick={refresh}>Try again</button></> : <p>Opening your workspace…</p>}</main>;
   const data = workspace;
   const task = data.tasks.find((item) => item.id === selected);
   const today = dateKey();
@@ -233,7 +233,7 @@ function App() {
   const habitCount = data.habits.filter((item) => habitComplete(item, day)).length;
   const planTasks = [...due, ...loose].filter((item) => !item.completedAt && !scheduled.has(item.id));
   return <div className="shell">
-    <aside className="sidebar"><div className="brand"><span className="brand-mark"><Layers2 size={20} strokeWidth={1.9}/></span><strong>Dayloom</strong></div>
+    <aside className="sidebar"><div className="brand"><img className="brand-mark" src="/dayloom-mark.svg" alt=""/><strong>Dayloom</strong></div>
       <button className="primary quick" onClick={() => setCapture(true)}><Plus size={17}/> New task <kbd>Ctrl N</kbd></button>
       <nav aria-label="Workspace">{nav.map(([label, Icon]) => <button key={label} className={view === label ? "active" : ""} aria-current={view === label ? "page" : undefined} onClick={() => navigate(label)}><Icon size={17}/>{label}</button>)}</nav>
       <div className="project-heading"><span>Projects</span><button className="icon" aria-label="New project" onClick={() => setNameForm("project")}><Plus size={16}/></button></div>
@@ -391,6 +391,17 @@ function TaskInspector({ task, data, pending, dismiss, save, report, schedule, p
   const [check, setCheck] = useState("");
   const [link, setLink] = useState("");
   const [linkError, setLinkError] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const cancelDeleteButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (confirmDelete) cancelDeleteButton.current?.focus();
+  }, [confirmDelete]);
+  function cancelDelete() {
+    setConfirmDelete(false);
+    deleteButton.current?.focus();
+  }
+  const workBlocks = confirmDelete ? data.blocks.filter((block) => block.taskId === task.id).length : 0;
   const update = (fields: Partial<Task>) => setDraft((item) => ({ ...item, ...fields }));
   const dirty = JSON.stringify(draft) !== JSON.stringify(task) || tagText !== task.tags.join(", ");
   function submit(event: FormEvent) {
@@ -433,7 +444,25 @@ function TaskInspector({ task, data, pending, dismiss, save, report, schedule, p
       <div className="form-actions"><button type="button" disabled={pending || dirty} onClick={schedule}>Schedule</button><button className="primary" disabled={pending || !dirty}>Save task</button></div>
       <button type="button" className="quiet" disabled={pending || dirty || !!data.focusTimer || task.archived || !!task.completedAt} onClick={focus}><Timer size={16}/> Start focus</button>
       <div className="inspector-footer"><button type="button" className="quiet" disabled={pending || dirty} onClick={() => void save({ ...task, archived: !task.archived }, task.archived ? "Task restored." : "Task archived.")}>{task.archived ? "Unarchive" : "Archive"}</button>
-      <button type="button" className="danger" disabled={pending} onClick={() => { if (window.confirm("Delete this task and its work blocks?")) void remove(); }}>Delete task</button></div>
+      <button ref={deleteButton} type="button" className="danger" disabled={pending} aria-expanded={confirmDelete}
+        aria-controls={confirmDelete ? "task-delete-confirmation" : undefined} onClick={() => {
+          if (confirmDelete) cancelDeleteButton.current?.focus();
+          else setConfirmDelete(true);
+        }}>Delete task</button></div>
+      {confirmDelete && <div className="delete-confirmation" id="task-delete-confirmation" role="group" aria-label="Confirm task deletion"
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!pending) cancelDelete();
+          }
+        }}>
+        <p id="task-delete-description">Delete <strong>{task.title}</strong>{workBlocks ? " and " + (workBlocks === 1 ? "its scheduled block" : "its " + workBlocks + " scheduled blocks") : ""}?</p>
+        <div className="form-actions">
+          <button ref={cancelDeleteButton} type="button" disabled={pending} aria-describedby="task-delete-description" onClick={cancelDelete}>Cancel</button>
+          <button type="button" className="delete-confirm" disabled={pending} aria-describedby="task-delete-description" onClick={() => void remove()}>Delete</button>
+        </div>
+      </div>}
     </form>
   </aside>;
 }
