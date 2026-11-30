@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, HashSet}, fs, io::Write, path::Path};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 use url::Url;
 
 #[derive(Default, Serialize, Deserialize)]
@@ -73,6 +74,8 @@ struct Block {
     start: String,
     end: String,
     zone: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reminder_minutes: Option<u32>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -110,7 +113,18 @@ struct FocusSession {
 struct Check { id: String, title: String, done: bool }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Resource { id: String, url: String, notes: String }
+struct Resource {
+    id: String,
+    url: String,
+    notes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    watched: Option<bool>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    timestamps: Vec<VideoBookmark>,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VideoBookmark { id: String, seconds: u32, label: String }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Backup { format: String, version: u32, workspace: Workspace }
@@ -176,11 +190,21 @@ impl Workspace {
                 || item.resources.iter().any(|row| !youtube_url(&row.url)) {
                 return Err("A task contains an invalid checklist item or YouTube link.".into());
             }
+            for resource in &item.resources {
+                unique_ids(resource.timestamps.iter().map(|bookmark| bookmark.id.as_str()))?;
+                if (!resource.url.contains("/watch?") && !resource.timestamps.is_empty())
+                    || resource.timestamps.iter().any(|bookmark| bookmark.seconds >= 86_400
+                        || bookmark.label.trim().is_empty() || bookmark.label.chars().count() > 160)
+                {
+                    return Err("A YouTube bookmark is invalid.".into());
+                }
+            }
         }
         for item in &self.blocks {
             let start = DateTime::parse_from_rfc3339(&item.start).map_err(message)?;
             let end = DateTime::parse_from_rfc3339(&item.end).map_err(message)?;
             if end <= start || item.zone.trim().is_empty()
+                || item.reminder_minutes.is_some_and(|minutes| !matches!(minutes, 0 | 5 | 15 | 30))
                 || item.task_id.as_deref().is_some_and(|id| !tasks.contains(id))
                 || (item.task_id.is_none() && item.title.trim().is_empty()) {
                 return Err("A calendar block contains an invalid time or task.".into());
@@ -290,8 +314,12 @@ async fn save_workspace(app: AppHandle, workspace: Workspace) -> Result<(), Stri
 }
 
 #[tauri::command]
-async fn open_video(url: String) -> Result<(), String> {
+async fn open_video(mut url: String, seconds: Option<u32>) -> Result<(), String> {
     if !youtube_url(&url) { return Err("Invalid YouTube link.".into()); }
+    if let Some(seconds) = seconds {
+        if seconds >= 86_400 || !url.contains("/watch?") { return Err("Invalid YouTube timestamp.".into()); }
+        url.push_str(&format!("&t={seconds}"));
+    }
     open::that(url).map_err(message)
 }
 
@@ -340,13 +368,22 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_notification::init())
         .manage(updates::PendingUpdate::default())
         .manage(groq::Requests::default())
         .invoke_handler(tauri::generate_handler![load_workspace, save_workspace, open_video, export_backup, restore_backup,
             updates::download_update, updates::install_update, groq::groq_configured, groq::save_groq_key,
-            groq::clear_groq_key, groq::test_groq_key, groq::groq_breakdown, groq::groq_day_plan])
+            groq::clear_groq_key, groq::test_groq_key, groq::groq_breakdown, groq::groq_day_plan, show_reminder])
         .run(tauri::generate_context!())
         .expect("Unable to start Dayloom");
+}
+
+#[tauri::command]
+fn show_reminder(app: AppHandle, title: String, missed: bool) -> Result<(), String> {
+    let title: String = title.trim().chars().take(240).collect();
+    if title.is_empty() { return Err("The reminder has no title.".into()); }
+    app.notification().builder().title(if missed { "Missed Dayloom reminder" } else { "Dayloom reminder" })
+        .body(title).show().map_err(|_| "Windows notification is unavailable.".into())
 }
 
 #[cfg(test)]

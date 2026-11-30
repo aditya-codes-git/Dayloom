@@ -2,16 +2,21 @@ import type { FocusSession, FocusTimer, Habit } from "./tracking.ts";
 import type { RepeatRule } from "./recurrence.ts";
 
 export type Priority = "none" | "low" | "medium" | "high";
+export interface Resource {
+  id: string; url: string; notes: string; watched?: boolean;
+  timestamps?: { id: string; seconds: number; label: string }[];
+}
 export interface Task {
   id: string; title: string; notes: string; projectId: string | null; tags: string[];
   priority: Priority; due: string; planned: string; completedAt: string | null; archived: boolean;
   checklist: { id: string; title: string; done: boolean }[];
-  resources: { id: string; url: string; notes: string }[];
+  resources: Resource[];
   repeat?: RepeatRule | null;
   previousOccurrenceId?: string | null;
 }
 export interface Block {
   id: string; taskId: string | null; title: string; start: string; end: string; zone: string;
+  reminderMinutes?: number | null;
 }
 export interface Workspace {
   tasks: Task[];

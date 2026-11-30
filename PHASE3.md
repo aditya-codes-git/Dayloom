@@ -22,7 +22,9 @@ The staging workflow currently uses a PFX. If the selected certificate provider 
 
 ## Current release blockers
 
-- Validate the new Groq workflows with a user-owned test key. Recurrence currently creates the next task on completion, with daily, weekday, weekly and after-completion rules. Series editing, recurring events, reminders and the expanded YouTube library still need their planned work.
+- Validate the new Groq workflows with a user-owned test key. Recurrence currently creates the next task on completion, with daily, weekday, weekly and after-completion rules. Series editing and recurring events still need their planned work.
+- Verify Windows reminder delivery while running, recovery after reopening or sleep, and the browser fallback for saved YouTube timestamps. Reminders do not fire while Dayloom is entirely closed. The library opens YouTube in the browser.
+- Complete the planned ICS import and staging sync verification or explicitly revise the private-beta scope. Optional hosted features remain disabled until their gates pass.
 - Configure a trusted Authenticode signing provider and the Tauri updater key.
 - Run a signed candidate build, clean Windows installation and populated upgrade on a test PC.
 - Record low-end performance results and complete the public release checklist.

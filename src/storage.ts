@@ -19,9 +19,12 @@ export async function exportBackup() {
   return true;
 }
 export const restoreBackup = () => invoke<Workspace | null>("restore_backup");
-export async function openVideo(input: string) {
+export async function openVideo(input: string, seconds?: number) {
   const url = youtubeLink(input);
   if (!url) throw new Error("This YouTube link is invalid.");
-  if (desktop) await invoke("open_video", { url });
-  else window.open(url, "_blank", "noopener,noreferrer");
+  if (seconds !== undefined && (!Number.isInteger(seconds) || seconds < 0 || seconds >= 86_400 || !url.includes("/watch?"))) {
+    throw new Error("This video bookmark is invalid.");
+  }
+  if (desktop) await invoke("open_video", { url, seconds: seconds ?? null });
+  else window.open(seconds === undefined ? url : url + "&t=" + seconds, "_blank", "noopener,noreferrer");
 }

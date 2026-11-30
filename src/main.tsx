@@ -9,11 +9,13 @@ import { Agenda } from "./Agenda";
 import { useUpdates } from "./Updates";
 import { Breakdown, DayPlan, GroqSettings, slotTime } from "./Groq";
 import { toggleTaskCompletion, type RepeatRule } from "../packages/domain/recurrence.ts";
+import { Library } from "./Library";
+import { Reminders } from "./Reminders";
 import "./styles.css";
 
 type View = "Today" | "Inbox" | "Calendar" | "Habits" | "Review" | "Learning" | "Settings" | "Project";
 type CalendarMode = "Day" | "Week" | "Month";
-type DraftBlock = { id?: string; taskId: string | null; title: string; day: string; endDay: string; start: string; end: string };
+type DraftBlock = { id?: string; taskId: string | null; title: string; day: string; endDay: string; start: string; end: string; reminderMinutes?: number | null };
 
 const formatDay = (key: string, options: Intl.DateTimeFormatOptions) => dateFromKey(key).toLocaleDateString(undefined, options);
 const clock = (iso: string) => new Date(iso).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
@@ -126,7 +128,7 @@ function App() {
   function beginBlock(item?: Task, existing?: Block, key = day, time?: number) {
     if (existing) setBlockForm({ id: existing.id, taskId: existing.taskId, title: existing.title,
       day: dateKey(new Date(existing.start)), start: timeField(existing.start),
-      endDay: dateKey(new Date(existing.end)), end: timeField(existing.end) });
+      endDay: dateKey(new Date(existing.end)), end: timeField(existing.end), reminderMinutes: existing.reminderMinutes });
     else {
       const start = time === undefined ? +new Date(key + "T09:00:00") : time;
       const end = start + 3_600_000;
@@ -266,10 +268,7 @@ function App() {
           view === "Project" ? <>{taskGroup("Tasks", active.filter((item) => item.projectId === project), "No tasks in this project.")}{taskGroup("Archived", data.tasks.filter((item) => item.archived && item.projectId === project), "No archived tasks.")}</> :
           view === "Habits" ? <><label className="filter-date">Day <input type="date" value={day} onChange={(event) => event.target.value && setDay(event.target.value)}/></label>{habits()}</> :
           view === "Review" ? <Review workspace={data} day={day} changeDay={setDay} pending={pending} commit={commit}/> :
-          view === "Learning" ? <section className="task-group"><h2>Saved on tasks</h2>
-            {!active.some((item) => item.resources.length) && <p className="empty">Open a task and add a YouTube video or playlist.</p>}
-            {active.flatMap((item) => item.resources.map((resource) => <article className="resource" key={resource.id}><Film size={18}/><div><button className="text-button" onClick={() => setSelected(item.id)}>{item.title}</button><p>{resource.notes || resource.url}</p><button className="quiet" onClick={() => void storage.openVideo(resource.url).catch(report)}>Open in YouTube</button></div></article>))}
-          </section> :
+          view === "Learning" ? <Library tasks={data.tasks} pending={pending} save={changeTask} report={report} selectTask={setSelected}/> :
           <><section className="task-group settings"><h2>Appearance</h2><label>Theme<select value={theme} onChange={(event) => setTheme(event.target.value)}><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
             <h2>Workspace data</h2><button className="quiet" disabled={pending} onClick={() => void storage.exportBackup().then((saved) => { if (saved) setNotice("Backup exported."); }).catch(report)}><ArrowDownToLine size={17}/> Export backup</button>
             <button className="quiet" disabled={!storage.desktop || pending} onClick={() => void restore()}><ArrowUpFromLine size={17}/> Restore backup</button>
@@ -283,6 +282,7 @@ function App() {
         <button className="icon" aria-label="Dismiss message" onClick={() => { setError(""); setNotice(""); }}><X size={16}/></button></div>}
       {updates.version && <div className="update-ready" role="status"><span>Dayloom {updates.version} is ready</span>
         <button className="primary" disabled={pending} onClick={() => void updates.install()}>Restart to update</button></div>}
+      <Reminders workspace={data}/>
     </main>
     {task && <div className="inspector-shell"><TaskInspector key={JSON.stringify(task)} task={task} data={data} pending={pending} dismiss={() => setSelected(null)}
       save={changeTask} report={report} schedule={() => beginBlock(task)} preview={() => setProposal(task.id)}
@@ -332,7 +332,9 @@ function App() {
         if (!(start < end)) { report("The end must be after the start."); return; }
         const title = String(values.get("title") ?? "").trim();
         if (!blockForm.taskId && !title) return;
-        const item = { id: blockForm.id ?? identifier(), taskId: blockForm.taskId, title, start: start.toISOString(), end: end.toISOString(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+        const reminderChoice = String(values.get("reminder") ?? "");
+        const item = { id: blockForm.id ?? identifier(), taskId: blockForm.taskId, title, start: start.toISOString(), end: end.toISOString(), zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          reminderMinutes: reminderChoice === "" ? null : Number(reminderChoice) };
         const blocks = blockForm.id ? data.blocks.map((block) => block.id === item.id ? item : block) : [...data.blocks, item];
         if (await commit({ ...data, blocks }, "Schedule updated.")) setBlockForm(null);
       }}>
@@ -342,6 +344,10 @@ function App() {
           setBlockForm({ ...blockForm, day: key, endDay: blockForm.endDay === blockForm.day || blockForm.endDay < key ? key : blockForm.endDay });
         }}/></label><label>End day<input type="date" name="endDay" value={blockForm.endDay} required onChange={(event) => setBlockForm({ ...blockForm, endDay: event.target.value })}/></label></div>
         <div className="field-pair"><label>Start<input type="time" name="start" defaultValue={blockForm.start} required/></label><label>End<input type="time" name="end" defaultValue={blockForm.end} required/></label></div>
+        <label>Reminder<select name="reminder" defaultValue={blockForm.reminderMinutes ?? ""}>
+          <option value="">None</option><option value="0">At start</option><option value="5">5 minutes before</option>
+          <option value="15">15 minutes before</option><option value="30">30 minutes before</option>
+        </select></label>
         {error && <p className="field-error" role="alert">{error}</p>}
         <div className="form-actions">{blockForm.id && <button type="button" className="danger" disabled={pending} onClick={async () => { if (await commit({ ...data, blocks: data.blocks.filter((block) => block.id !== blockForm.id) }, "Time block removed.")) setBlockForm(null); }}>Remove</button>}
           <button className="primary" disabled={pending}>Save block</button></div>
